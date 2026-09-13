@@ -7,7 +7,7 @@ ready for neural network processing.
 import pdfplumber
 import numpy as np
 import pandas as pd
-from typing import List, Dict, Optional, Union
+from typing import Optional, Union
 from dataclasses import dataclass
 from enum import Enum
 import re
@@ -35,14 +35,14 @@ class TextElement:
     page_number: int
     confidence: float = 1.0
 
-    def to_dict(self) -> Dict[str, Union[str, float, int]]:
+    def to_dict(self) -> dict[str, Union[str, float, int]]:
         """Convert to dictionary."""
         return {
             "text": self.text,
             "text_type": self.text_type.value,
             "font_size": self.font_size,
             "font_weight": self.font_weight,
-          """  """  "font_family": self.font_family,
+            "font_family": self.font_family,
             "page_number": self.page_number,
             "confidence": self.confidence
         }
@@ -60,15 +60,15 @@ class NeuralNetTextParser:
     """
 
     def __init__(self) -> None:
-        self.text_elements: List[TextElement] = []
-        self.metadata: Dict[str, Union[str, int]] = {
+        self.text_elements: list[TextElement] = []
+        self.metadata: dict[str, Union[str, int | None]] = {
             "total_pages": 0,
             "total_paragraphs": 0,
             "document_type": None,
             "extraction_timestamp": None
         }
 
-    def parse_pdf(self, pdf_path: str) -> List[TextElement]:
+    def parse_pdf(self, pdf_path: str) -> list[TextElement]:
         """
         Parse a PDF file and extract structured text elements.
 
@@ -111,7 +111,7 @@ class NeuralNetTextParser:
             if text_element:
                 self.text_elements.append(text_element)
 
-    def _group_into_paragraphs(self, words: List[Dict]) -> List[List[Dict]]:
+    def _group_into_paragraphs(self, words: list[dict]) -> list[list[dict]]:
         """Group words into paragraphs based on vertical spacing."""
         if not words:
             return []
@@ -137,7 +137,7 @@ class NeuralNetTextParser:
 
         return paragraphs
 
-    def _analyze_paragraph(self, words: List[Dict], page_number: int) -> Optional[TextElement]:
+    def _analyze_paragraph(self, words: list[dict], page_number: int) -> Optional[TextElement]:
         """Analyze a paragraph and create TextElement."""
         # Combine words into text
         text = " ".join([w["text"] for w in words])
@@ -165,13 +165,13 @@ class NeuralNetTextParser:
             confidence=font_info["confidence"]
         )
 
-    def _get_font_metrics(self, word: Dict) -> Dict[str, Union[float, str, int]]:
+    def _get_font_metrics(self, word: dict) -> dict:
         """Extract font metrics from a word."""
         return {
-            "size": word.get("size", 12.0),
-            "weight": self._classify_weight(word.get("upright", False)),
-            "family": "Times New Roman" if "Times" in word.get("fontname", "") else "Unknown",
-            "confidence": 1.0
+            "size": float(word.get("size", 12.0)),  # Always float
+            "weight": self._classify_weight(word.get("upright", False)),  # Always str
+            "family": "Times New Roman" if "Times" in word.get("fontname", "") else "Unknown",  # Always str
+            "confidence": 1.0  # Always float (literal)
         }
 
     def _classify_weight(self, is_upright: bool) -> str:
@@ -241,7 +241,7 @@ class NeuralNetTextParser:
             else:
                 self.metadata["document_type"] = "legal_document"
 
-    def to_numpy_arrays(self) -> Dict[str, Union[np.ndarray, Dict]]:
+    def to_numpy_arrays(self) -> dict[str, Union[np.ndarray, dict]]:
         """
         Convert parsed text to numpy arrays for neural network input.
 
@@ -280,7 +280,7 @@ class NeuralNetTextParser:
             "metadata": self.metadata
         }
 
-    def get_structured_output(self) -> Dict[str, Union[List[Dict], Dict]]:
+    def get_structured_output(self) -> dict[str, Union[list[dict], dict]]:
         """Get structured output ready for neural network training."""
         return {
             "elements": [elem.to_dict() for elem in self.text_elements],
