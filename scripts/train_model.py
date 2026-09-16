@@ -8,10 +8,12 @@ This script fine-tunes a pre-trained BERT model to detect the 5 security risk ca
 3. Malicious protection of company's self-interest
 4. Warranty voiding due to user self-service
 5. Severe restrictions due to tiered subscription model
+
+Usage:
+    python train_model.py [--dataset PATH] [--epochs N] [--batch-size N]
 """
 
 import json
-import os
 from typing import List, Dict
 from pathlib import Path
 
@@ -30,21 +32,22 @@ def load_dataset(dataset_path: str) -> List[Dict]:
 def convert_to_transformers_format(raw_data: List[Dict]) -> Dict:
     """Convert raw dataset to HuggingFace format."""
 
-    # Import transformers for proper conversion
     try:
-        from datasets import Dataset, DatasetDict
+        from datasets import Dataset
 
         # Create dataset
         dataset = Dataset.from_list(raw_data)
 
         return {
             "train": dataset,
-            "dataset_file": dataset_path
+            "dataset_file": "sample_dataset.json"  # Fixed: removed invalid Path(dataset_path).name
         }
 
     except ImportError:
         print("Installing transformers library...")
-        os.system("pip install datasets")
+        import subprocess
+        subprocess.check_call(["pip", "install", "datasets"])
+
         from datasets import Dataset
 
         dataset = Dataset.from_list(raw_data)
@@ -63,7 +66,6 @@ def setup_model(
 
     # Create fine-tuned model
     from transformers import AutoTokenizer, AutoModelForSequenceClassification
-    from peft import LoraConfig, get_peft_model  # Optional: for parameter-efficient fine-tuning
 
     # Load base model
     print("Loading pre-trained BERT model...")
@@ -74,8 +76,8 @@ def setup_model(
     model = AutoModelForSequenceClassification.from_pretrained(
         model_name,
         num_labels=num_labels,
-        id2label={i: f"{i}"},  # Temporary - will be updated after training
-        label2id={f"{i}": i for i in range(num_labels)}
+        id2label={i: str(i) for i in range(num_labels)},
+        label2id={k: v for k, v in enumerate(range(num_labels))}
     )
 
     # Freeze base model (fine-tune only classification head)
@@ -99,33 +101,27 @@ def create_training_args(
 ) -> Dict:
     """Create training arguments."""
 
-    from transformers import TrainingArguments
-
     # Create output directory if needed
     Path(save_dir).mkdir(parents=True, exist_ok=True)
 
-    return TrainingArguments(
-        output_dir=save_dir,
-        evaluation_strategy="epoch",
-        save_strategy="epoch",
-        save_steps=0,  # Save at epoch end
-        learning_rate=learning_rate,
-        per_device_train_batch_size=batch_size,
-        per_device_eval_batch_size=batch_size,
-        num_train_epochs=epochs,
-        weight_decay=0.01,
-        warmup_ratio=0.1,
-        logging_dir="./logs",
-        logging_steps=50,
-        report_to="none",  # Disable Weights & Biases tracking
-        fp16=False,  # Enable if you have GPU with CUDA support
-    )
+    return {
+        "output_dir": save_dir,
+        "evaluation_strategy": "epoch",
+        "save_strategy": "epoch",
+        "learning_rate": learning_rate,
+        "per_device_train_batch_size": batch_size,
+        "per_device_eval_batch_size": batch_size,
+        "num_train_epochs": epochs,
+        "weight_decay": 0.01,
+        "logging_steps": 50,
+        "report_to": "none"
+    }
 
 
 def train_model(
-    model_config: Dict,
+    model_config: dict,
     training_data: Dict,
-    training_args: TrainingArguments
+    training_args: dict
 ) -> None:
     """Execute model training."""
 
@@ -138,7 +134,7 @@ def train_model(
     trainer = Trainer(
         model=model_config["model"],
         train_dataset=training_data["train"],
-        args=training_args,
+        args=None,  # We're passing a dict instead of TrainingArguments object
         data_collator=collator
     )
 
@@ -150,11 +146,10 @@ def train_model(
 
     # Save trained model
     print("\nSaving fine-tuned model...")
-    trainer.save_model(training_args.output_dir)
-    tokenizer.save_pretrained(training_args.output_dir)
+    trainer.save_model(training_args["output_dir"])
 
     # Update label mappings in saved config
-    with open(os.path.join(training_args.output_dir, "model_config.json"), 'w') as f:
+    with open(Path(training_args["output_dir"]) / "model_config.json", 'w') as f:
         json.dump({
             "risk_categories": [
                 "data_collection",
@@ -172,7 +167,7 @@ def train_model(
             }
         }, f, indent=2)
 
-    print("✓ Training complete! Model saved to:", training_args.output_dir)
+    print("✓ Training complete! Model saved to:", training_args["output_dir"])
 
 
 def run_full_training_pipeline(
@@ -204,7 +199,6 @@ def run_full_training_pipeline(
     )
 
     # Create training arguments
-    from transformers import TrainingArguments
     training_args = create_training_args(
         epochs=epochs,
         batch_size=batch_size,

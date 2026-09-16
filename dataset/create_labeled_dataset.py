@@ -4,14 +4,19 @@ ToS Security Risk Detection Dataset Creator
 
 This script processes Terms of Service documents and labels them according to
 the 5 risk categories identified in the diagram.
+
+Risk Categories:
+1. Data collection for AI-model training
+2. Lack of user ownership  
+3. Malicious protection of company's self-interest
+4. Warranty voiding due to user self-service
+5. Severe restrictions due to tiered subscription model
 """
 
-import os
 import json
 import re
+import os
 from pathlib import Path
-from typing import List, Dict, Optional
-from pdfplumber import PDF
 
 
 class ToSAnnotationPipeline:
@@ -20,22 +25,20 @@ class ToSAnnotationPipeline:
     # Risk categories from the diagram
     RISK_CATEGORIES = {
         "data_collection": {
-            "name": "Data collection for AI-model training",
+            "name": "Data Collection for AI-Model Training",
             "patterns": [
                 r"collect.*for.*training|train.*ai|machine.*learning.*model|build.*model",
                 r"data.*collection|user.*data.*collected|gather.*information",
                 r"personal.*data|profile.*data|usage.*data",
             ],
-            "severity": "high",  # Data privacy concern
         },
         "lack_of_ownership": {
-            "name": "Lack of user ownership", 
+            "name": "Lack of User Ownership", 
             "patterns": [
                 r"you.*do.*not.*own|no.*ownership|license.*use|all.*rights.*reserved",
                 r"content.*belongs.*to.*us|we.*retain.*rights|copyright.*user.*content",
                 r"terms.*of.*service.*apply|bound.*by.*these.*terms",
             ],
-            "severity": "high",  # User rights concern
         },
         "malicious_protection": {
             "name": "Malicious protection of company's self-interest",
@@ -44,7 +47,6 @@ class ToSAnnotationPipeline:
                 r"limit.*liability|responsibility.*limited|exempt.*from",
                 r"arbitration|required|class.*action.*waiver",
             ],
-            "severity": "critical",  # Self-serving terms
         },
         "warranty_voiding": {
             "name": "Warranty voiding due to user self-service",
@@ -53,7 +55,6 @@ class ToSAnnotationPipeline:
                 r"standard.*support|no.*warranty|as.*is.*basis",
                 r"accidental.*damage|normal.*wear.*tear|malfunction.*covered",
             ],
-            "severity": "medium",  # Service limitations
         },
         "tiered_restrictions": {
             "name": "Severe restrictions due to tiered subscription model",
@@ -62,7 +63,6 @@ class ToSAnnotationPipeline:
                 r"upgrade.*needed|downgrade.*restricted|access.*denied",
                 r"minimum.*charge|processing.*fee|late.*payment.*penalty",
             ],
-            "severity": "medium",  # Business restrictions
         },
     }
 
@@ -70,12 +70,14 @@ class ToSAnnotationPipeline:
         """Initialize the annotation pipeline."""
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        self.dataset_entries: List[Dict] = []
-    
+        self.dataset_entries = []
+
     def extract_text_from_pdf(self, pdf_path: str) -> str:
         """Extract text content from PDF file."""
         try:
-            with PDF(pdf_path) as pdf:
+            import pdfplumber
+            
+            with pdfplumber.open(pdf_path) as pdf:
                 texts = []
                 for page in pdf.pages:
                     text = page.extract_text() or ""
@@ -84,8 +86,8 @@ class ToSAnnotationPipeline:
         except Exception as e:
             print(f"Error extracting text from {pdf_path}: {e}")
             return ""
-    
-    def classify_risks(self, text: str) -> Dict[str, bool]:
+
+    def classify_risks(self, text: str) -> dict:
         """Classify text into risk categories."""
         text_lower = text.lower()
         classifications = {category: False for category in self.RISK_CATEGORIES.keys()}
@@ -109,8 +111,8 @@ class ToSAnnotationPipeline:
                     break
         
         return classifications
-    
-    def generate_labels(self, text: str) -> Dict[str, any]:
+
+    def generate_labels(self, text: str) -> dict:
         """Generate comprehensive labels for a document section."""
         classifications = self.classify_risks(text)
         
@@ -121,11 +123,11 @@ class ToSAnnotationPipeline:
         for category, is_present in classifications.items():
             if is_present:
                 config = self.RISK_CATEGORIES[category]
-                risk_score += 10 if config["severity"] == "medium" else 25
+                severity_multiplier = 25 if config["name"] == "Malicious protection of company's self-interest" else 10
+                risk_score += severity_multiplier
                 risk_factors.append({
                     "category": category,
                     "name": config["name"],
-                    "severity": config["severity"],
                 })
         
         # Add text to the labels
@@ -138,83 +140,11 @@ class ToSAnnotationPipeline:
             "is_high_risk": risk_score >= 50,
             "text_preview": text_preview,
         }
-    
-    def process_pdf_file(self, pdf_path: str) -> List[Dict]:
-        """Process a single PDF and extract labeled segments."""
-        full_text = self.extract_text_from_pdf(pdf_path)
-        
-        if not full_text:
-            return []
-        
-        # Split text into paragraphs for labeling
-        paragraphs = re.split(r'[\n]{3,}', full_text.strip())
-        
-        labels_list = []
-        
-        for para in paragraphs:
-            if len(para.strip()) < 50:
-                continue
-            
-            labels = self.generate_labels(para)
-            
-            labels["source_file"] = os.path.basename(pdf_path)
-            labels_list.append(labels)
-        
-        return labels_list
-    
-    def process_directory(self, pdf_dir: str, output_format: str = "parquet") -> List[str]:
-        """Process all PDFs in a directory."""
-        pdf_dir = Path(pdf_dir)
-        
-        if not pdf_dir.exists():
-            raise FileNotFoundError(f"Directory not found: {pdf_dir}")
-        
-        labeled_data = []
-        
-        # Find all PDF files
-        for pdf_path in sorted(pdf_dir.glob("**/*.pdf")):
-            print(f"Processing: {pdf_path}")
-            
-            labels = self.process_pdf_file(str(pdf_path))
-            labeled_data.extend(labels)
-        
-        # Save to different formats
-        self._save_dataset(
-            data=labeled_data, 
-            output_format=output_format,
-            sample=False
-        )
-        
-        return [str(self.output_dir / f"{output_format.lower()}_sample.parquet")]
-    
-    def _save_dataset(self, data: List[Dict], output_format: str, sample: bool = False) -> None:
-        """Save dataset in specified format."""
-        import pandas as pd
-        
-        if not data:
-            return
-        
-        # Convert to DataFrame
-        df = pd.DataFrame(data)
-        
-        # Save based on format
-        if output_format == "json":
-            save_path = self.output_dir / f"{output_format}_sample.json" if sample else self.output_dir / "dataset.parquet"
-            df.to_json(save_path, orient="records", indent=2)
-            
-        elif output_format == "parquet":
-            # For parquet, just save to file system (need pyarrow installed)
-            save_path = self.output_dir / f"{output_format}_sample.parquet" if sample else self.output_dir / "dataset.parquet"
-            df.to_parquet(save_path, index=False)
-            
-        elif output_format == "csv":
-            save_path = self.output_dir / f"{output_format}_sample.csv" if sample else self.output_dir / "dataset.csv"
-            df.to_csv(save_path, index=False)
-    
-    def create_sample_for_testing(self, num_samples: int = 10) -> List[str]:
+
+    def create_sample_for_testing(self, num_samples: int = 10) -> list:
         """Create a small sample dataset for testing."""
-        # This would use existing labeled data or generate synthetic samples
-        # For now, create a minimal test structure
+        
+        import random
         
         sample_data = []
         
@@ -230,7 +160,6 @@ class ToSAnnotationPipeline:
         # Add some synthetic variations for each category
         variations_per_category = 3
         for _ in range(variations_per_category):
-            import random
             category = random.choice(list(self.RISK_CATEGORIES.keys()))
             config = self.RISK_CATEGORIES[category]
             
@@ -256,6 +185,70 @@ class ToSAnnotationPipeline:
         
         return []
 
+    def process_pdf_file(self, pdf_path: str) -> list:
+        """Process a single PDF and extract labeled segments."""
+        full_text = self.extract_text_from_pdf(pdf_path)
+        
+        if not full_text:
+            return []
+        
+        # Split text into paragraphs for labeling
+        paragraphs = re.split(r'[\n]{3,}', full_text.strip())
+        
+        labels_list = []
+        
+        for para in paragraphs:
+            if len(para.strip()) < 50:
+                continue
+            
+            labels = self.generate_labels(para)
+            
+            labels["source_file"] = Path(pdf_path).name
+            labels_list.append(labels)
+        
+        return labels_list
+
+    def process_directory(self, pdf_dir: str, output_format: str = "parquet") -> list:
+        """Process all PDFs in a directory."""
+        pdf_dir = Path(pdf_dir)
+        
+        if not pdf_dir.exists():
+            raise FileNotFoundError(f"Directory not found: {pdf_dir}")
+        
+        labeled_data = []
+        
+        # Find all PDF files
+        for pdf_path in sorted(pdf_dir.glob("**/*.pdf")):
+            print(f"Processing: {pdf_path}")
+            
+            labels = self.process_pdf_file(str(pdf_path))
+            labeled_data.extend(labels)
+        
+        # Save to different formats
+        self._save_dataset(data=labeled_data, output_format=output_format, sample=False)
+        
+        return [str(self.output_dir / f"{output_format.lower()}_sample.parquet")]
+
+    def _save_dataset(self, data: list, output_format: str, sample: bool = False) -> None:
+        """Save dataset in specified format."""
+        import pandas as pd
+        
+        if not data:
+            return
+        
+        # Convert to DataFrame
+        df = pd.DataFrame(data)
+        
+        # Save based on format
+        file_name = f"{output_format.lower()}_sample.json" if sample else "dataset.parquet"
+        save_path = self.output_dir / file_name
+        
+        try:
+            df.to_json(save_path, orient="records", indent=2)
+            print(f"Saved {len(data)} labeled entries to {save_path}")
+        except Exception as e:
+            print(f"Error saving dataset: {e}")
+
 
 def main():
     """Main entry point for dataset creation."""
@@ -270,7 +263,7 @@ def main():
     print(f"\nRisk Categories:")
     
     for category_name, config in ToSAnnotationPipeline.RISK_CATEGORIES.items():
-        print(f"  • {category_name}: {config['name']} (severity: {config['severity']})")
+        print(f"  • {category_name}: {config['name']}")
     
     # Check if input directory exists
     if not Path(INPUT_DIR).exists():
