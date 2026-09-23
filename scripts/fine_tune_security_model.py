@@ -17,6 +17,8 @@ This script handles:
 """
 
 import json
+import pdfplumber
+import pandas as pd
 from typing import Dict, List, Optional, Tuple
 from pathlib import Path
 
@@ -120,11 +122,8 @@ class SecurityRiskDetector:
     def analyze_pdf(self, pdf_path: str) -> Dict[str, any]:
         """Analyze a PDF file for security risks."""
 
-        # Extract text (reuse existing parser)
-        from pdfplumber import PDF
-
         try:
-            with PDF(pdf_path) as pdf:
+            with pdfplumber.open(pdf_path) as pdf:
                 paragraphs = []
                 for page in pdf.pages:
                     text = page.extract_text() or ""
@@ -185,7 +184,7 @@ class SecurityRiskDetector:
 def prepare_training_data(dataset_path: str) -> Tuple[List[Dict], Dict]:
     """Prepare labeled data from dataset for training."""
 
-    import pandas as pd
+
 
     # Load dataset
     if not Path(dataset_path).exists():
